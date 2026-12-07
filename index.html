@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-layout-build="2026.11.13.3">
+<html lang="en" data-layout-build="2026.12.07.1">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -268,6 +268,15 @@ body.sd-nav-preview #resetTabPreview{display:block}
   <div class="notice neutral"><strong>Step 2:</strong> After you press Send in Messages, return here and confirm below. Barn Basketball cannot verify a text was sent.</div>
   <div class="btnrow"><button class="btn green" id="confirmSent" data-action="sent-invite" disabled>2. I tapped Send in Messages</button><button class="btn" data-action="close-invite">Not sent / Close</button></div>
 </dialog>
+<dialog id="statDialog" aria-labelledby="statTitle">
+  <form id="statForm">
+    <h3 id="statTitle">Correct player stat</h3>
+    <p id="statDetail"></p>
+    <label for="statValue">Corrected total</label>
+    <input type="number" class="field" id="statValue" inputmode="numeric" min="0" max="99999" step="1" required>
+    <div class="btnrow"><button type="button" class="btn" data-action="close-stat">Cancel</button><button type="button" class="btn" id="resetStat" data-action="reset-stat">Use game totals</button><button type="submit" class="btn green">Save correction</button></div>
+  </form>
+</dialog>
 <dialog id="attendanceDialog">
   <h3>Review no-shows</h3>
   <p>Check anyone who confirmed but did <strong>not</strong> play. Other Yes players automatically count as played three hours after game start. Corrections are allowed later.</p>
@@ -280,7 +289,8 @@ body.sd-nav-preview #resetTabPreview{display:block}
   var KEY = "barn-basketball-local-v1";
   var DAY = 12 * 60 * 60 * 1000;
   var view = "game";
-  var editingPlayer = null, invitingPlayer = null;
+  var editingPlayer = null, invitingPlayer = null, editingStat = null;
+  var STAT_LABELS={yes:"Yes",no:"No",noShow:"No-show",played:"Played"};
   var DRAFT_KEY="barn-basketball-unsent-draft-v1";
   var BATCH_KEY="barn-basketball-batch-v1";
   var LAST_INVITE_KEY="barn-basketball-last-invite-v1";
@@ -371,12 +381,34 @@ body.sd-nav-preview #resetTabPreview{display:block}
   function entry(g,pid){return g.roster[pid] || null}
   function occupied(g){return Object.values(g.roster).filter(function(e){return e.status==="yes"||e.status==="pending"}).length}
   function yesCount(g){return Object.values(g.roster).filter(function(e){return e.status==="yes"}).length}
+  function maybeCount(g){return Object.values(g.roster).filter(function(e){return e.status==="maybe"}).length}
   function pendingCount(g){return Object.values(g.roster).filter(function(e){return e.status==="pending"}).length}
   function gameStart(g){var t=new Date(g.date+"T"+(g.time||"10:00")+":00").getTime();return Number.isFinite(t)?t:Infinity}
   function afterDeadline(g){return Date.now()>=gameStart(g)+3*60*60*1000}
   function playedFor(g,e){return !!(e&&e.status==="yes"&&e.noShow!==true&&afterDeadline(g))}
   function gamePlayedCount(g){return Object.values(g.roster).filter(function(e){return playedFor(g,e)}).length}
-  function stats(pid){var s={yes:0,no:0,noShow:0,played:0};state.games.forEach(function(g){var e=entry(g,pid);if(!e)return;if(e.status==="yes"){s.yes++;if(e.noShow===true)s.noShow++}if(e.status==="no"&&e.invitedAt)s.no++;if(playedFor(g,e))s.played++});return s}
+  function gameStats(pid){var s={yes:0,no:0,noShow:0,played:0};state.games.forEach(function(g){var e=entry(g,pid);if(!e)return;if(e.status==="yes"){s.yes++;if(e.noShow===true)s.noShow++}if(e.status==="no"&&e.invitedAt)s.no++;if(playedFor(g,e))s.played++});return s}
+  function statAdjustment(p,k){var n=p.statAdjustments&&p.statAdjustments[k];return Number.isSafeInteger(n)?n:0}
+  function stats(pid){var s=gameStats(pid),p=player(pid);Object.keys(STAT_LABELS).forEach(function(k){s[k]=Math.max(0,s[k]+(p?statAdjustment(p,k):0))});return s}
+  function openStat(p,k){
+    if(!p||!Object.prototype.hasOwnProperty.call(STAT_LABELS,k))return;
+    editingStat={pid:p.id,key:k};
+    document.getElementById("statTitle").textContent=p.name+" · "+STAT_LABELS[k];
+    document.getElementById("statDetail").textContent="From game history: "+gameStats(p.id)[k]+". Corrections change the total, not past games.";
+    var input=document.getElementById("statValue");input.value=stats(p.id)[k];
+    document.getElementById("resetStat").disabled=!statAdjustment(p,k);
+    document.getElementById("statDialog").showModal();input.focus();input.select();
+  }
+  function saveStat(reset){
+    if(!editingStat)return;
+    var p=player(editingStat.pid),k=editingStat.key;
+    if(!p)return;
+    var input=document.getElementById("statValue"),base=gameStats(p.id)[k],n=reset?base:input.valueAsNumber;
+    if(!Number.isSafeInteger(n)||n<0||n>99999&&!reset)return;
+    if(!p.statAdjustments||typeof p.statAdjustments!=="object"||Array.isArray(p.statAdjustments))p.statAdjustments={};
+    if(n===base)delete p.statAdjustments[k];else p.statAdjustments[k]=n-base;
+    document.getElementById("statDialog").close();editingStat=null;save();render();
+  }
   function friendlyTime(hm){if(!hm)return "10 AM";var parts=hm.split(":"),h=Number(parts[0]),m=Number(parts[1]);return ((h%12)||12)+(m?":"+String(m).padStart(2,"0"):"")+(h>=12?" PM":" AM")}
   function dayName(date){return new Date(date+"T12:00:00").toLocaleDateString("en-US",{weekday:"long"})}
   function longDate(date){return new Date(date+"T12:00:00").toLocaleDateString("en-US",{weekday:"long",month:"short",day:"numeric"})}
@@ -388,10 +420,10 @@ body.sd-nav-preview #resetTabPreview{display:block}
   function remaining(g){return Math.max(0,target(g)-occupied(g))}
   function fullRoster(g){return yesCount(g)>=target(g)&&pendingCount(g)===0}
   function statusOf(e){if(!e)return "not invited";if(e.status==="no"&&!e.invitedAt)return "not invited";if(e.status==="pending"&&e.invitedAt&&Date.now()-e.invitedAt>=DAY)return "overdue";return e.status}
-  function responseLabel(e){var st=statusOf(e);return st==="yes"?"Confirmed":st==="no"?"Declined":st==="pending"?"Awaiting reply":st==="overdue"?"12h overdue":st==="withdrawn"?"Withdrawn":"Not invited"}
+  function responseLabel(e){var st=statusOf(e);return st==="yes"?"Confirmed":st==="no"?"Declined":st==="maybe"?"Maybe · Sub only":st==="pending"?"Awaiting reply":st==="overdue"?"12h overdue":st==="withdrawn"?"Withdrawn":"Not invited"}
   function miniButton(label,action,pid,cls){return '<button class="btn mini '+(cls||"")+'" data-action="'+action+'" data-id="'+esc(pid)+'">'+label+'</button>'}
   function summary(g){
-    var yes=yesCount(g),pending=pendingCount(g),free=Math.max(0,target(g)-yes-pending);
+    var yes=yesCount(g),pending=pendingCount(g),maybe=maybeCount(g),free=remaining(g),core=Math.min(yes,Number(g.capacity));
     var percent=Math.min(100,Math.round(100*yes/target(g)));
     var dateIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18M8 14h2M14 14h2M8 18h2"/></svg>';
     var clockIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 3"/></svg>';
@@ -403,8 +435,8 @@ body.sd-nav-preview #resetTabPreview{display:block}
       +'<div class="hero-event">'+clockIcon+'<span>'+esc(friendlyTime(g.time))+'</span></div></div>'
       +'<div class="hero-progress"><div class="progress-line">'+peopleIcon+'<span>'+yes+' / '+target(g)+' Players Confirmed</span></div>'
       +'<div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="'+target(g)+'" aria-valuenow="'+yes+'" aria-label="Confirmed players"><span style="width:'+percent+'%"></span></div>'
-      +'<div class="progress-meta">'+(g.capacity===8?'4-on-4':'3-on-3')+' · '+(subs(g)?subs(g)+' rotating sub'+(subs(g)===1?'':'s'):'No subs')+'</div>'
-      +'<div class="progress-meta">'+(pending?pending+' awaiting · ':'')+(free?free+' open':'All spots reserved')+'</div></div></div>';
+      +'<div class="progress-meta">'+(g.capacity===8?'4-on-4':'3-on-3')+' · '+(subs(g)?subs(g)+' rotating sub'+(subs(g)===1?'':'s')+' · '+core+' / '+g.capacity+' core confirmed':'No subs')+'</div>'
+      +'<div class="progress-meta">'+(pending?pending+' awaiting · ':'')+(free?free+' open':'All spots reserved')+(yes>core?' · '+(yes-core)+' confirmed subs':'')+(maybe?' · '+maybe+' potential subs':'')+'</div></div></div>';
   }
   function eligibleTextPlayers(g,kind){
     var pool=state.players.filter(function(p){
@@ -457,9 +489,12 @@ body.sd-nav-preview #resetTabPreview{display:block}
       text+='<span class="badge '+(e.noShow?"no":"yes")+'">'+(e.noShow?"No-show":"Confirmed")+'</span>'
         +(Date.now()>=gameStart(g)?miniButton(e.noShow?"Undo no-show":"No-show","toggle-no-show",p.id,e.noShow?"light":"danger"):"")
         +miniButton("Change","change-response",p.id);
+    }else if(s==="maybe"){
+      text+='<span class="badge pending">Maybe · Sub only</span>'
+        +miniButton("Yes","yes",p.id,"green")+miniButton("No","no",p.id);
     }else{
       text+='<span class="badge '+(s==="overdue"?"overdue":"pending")+'">'+responseLabel(e)+'</span>'
-        + miniButton("Yes","yes",p.id,"green")+miniButton("No","no",p.id)
+        + miniButton("Yes","yes",p.id,"green")+miniButton("Maybe","maybe",p.id,"orange")+miniButton("No","no",p.id)
         +(p.phone?textLink(p,"followup","Follow up","direct-followup","light"):"")+miniButton("Not sent","not-sent",p.id)+miniButton("Withdraw","withdraw",p.id);
     }
     text+='</div>';
@@ -486,11 +521,15 @@ body.sd-nav-preview #resetTabPreview{display:block}
         +'<span class="snapshot-name">'+esc(p.name)+'</span>'
         +'<span class="snapshot-state '+(yes?"yes":no?"no":wait?"pending":"none")+'">'+label+'</span></div>';
     }).join("");
+    var backups=state.players.filter(function(p){return statusOf(entry(g,p.id))==="maybe"});
+    if(backups.length)rows+='<div class="roster-footnote"><strong>Potential subs</strong> · Not counted as confirmed</div>'+backups.map(function(p){
+      return '<div class="snapshot-row"><span class="snapshot-icon pending" aria-hidden="true">?</span><span class="snapshot-name">'+esc(p.name)+'</span><span class="snapshot-state pending">Maybe</span></div>';
+    }).join("");
     if(!rows)rows='<div class="empty">No invitations or confirmations yet. Invite players to see their responses here.</div>';
     return '<section class="roster-summary"><div class="roster-title"><h2>Players</h2>'
       +'<button type="button" class="see-all" data-action="show-roster">See All ›</button></div>'
-      +'<div class="snapshot-panel" data-roster-count="'+visible.length+'">'+rows+'</div>'
-      +'<div class="roster-footnote">'+visible.length+' player'+(visible.length===1?'':'s')+' with recorded game responses · Confirmed first, declined last</div></section>';
+      +'<div class="snapshot-panel" data-roster-count="'+(visible.length+backups.length)+'">'+rows+'</div>'
+      +'<div class="roster-footnote">'+(visible.length+backups.length)+' player'+(visible.length+backups.length===1?'':'s')+' with recorded game responses</div></section>';
   }
   function renderGame(){
     var g=game(),overdue=state.players.filter(function(p){return p.active&&statusOf(entry(g,p.id))==="overdue"});
@@ -557,10 +596,16 @@ body.sd-nav-preview #resetTabPreview{display:block}
       +'<p class="tiny">Remove a player from the roster entirely using the Delete button inside Edit. Historical stats for a deleted player are no longer shown.</p></section>';
   }
   function renderStats(){
-    var rows=state.players.map(function(p){var s=stats(p.id);return '<tr><td>'+esc(p.name)+'</td><td>'+s.yes+'</td><td>'+s.no+'</td><td>'+s.noShow+'</td><td>'+s.played+'</td></tr>'}).join("");
+    var rows=state.players.map(function(p){
+      var s=stats(p.id);
+      return '<tr><td>'+esc(p.name)+'</td>'+Object.keys(STAT_LABELS).map(function(k){
+        var edited=!!statAdjustment(p,k), label="Edit "+p.name+" "+STAT_LABELS[k]+": "+s[k]+(edited?", corrected":"");
+        return '<td><button type="button" class="btn mini" aria-label="'+esc(label)+'" data-action="edit-stat" data-id="'+esc(p.id)+'" data-stat="'+k+'">'+s[k]+(edited?'*':'')+'</button></td>';
+      }).join("")+'</tr>';
+    }).join("");
     var recent=state.games.slice().reverse().slice(0,7).map(function(g){var attended=gamePlayedCount(g);return '<div class="player"><div class="player-info"><div class="player-name">'+esc(longDate(g.date))+'</div><div class="player-caption">'+esc(friendlyTime(g.time))+' · '+yesCount(g)+' confirmed · '+(afterDeadline(g)?attended+" played":"Auto-count after game +3h")+'</div></div>'+ (g.id===state.activeGameId?'<span class="badge yes">Current</span>':miniButton("View","select-game",g.id))+'</div>'}).join("");
     return '<section class="section"><div class="section-head"><h2>Player statistics</h2></div><div class="card"><div class="table-wrap"><table><thead><tr><th>Player</th><th>Yes</th><th>No</th><th>No-show</th><th>Played</th></tr></thead><tbody>'+rows+'</tbody></table></div>'
-      +'<p class="tiny">Yes = accepted (including regulars), No = declined, No-show = accepted but absent. Played is counted automatically three hours after game start for Yes players not marked No-show. You can correct mistakes afterward.</p></div>'
+      +'<p class="tiny">Yes = accepted (including regulars), No = declined, No-show = accepted but absent. Played is counted automatically three hours after game start for Yes players not marked No-show. Tap a number to correct the total. * marks a correction. Future games still count automatically. For a specific missed game, use Review No-shows instead of correcting the total too.</p></div>'
       +'<div class="section-head"><h2>Game history</h2></div><div class="players">'+recent+'</div></section>';
   }
   function renderSettings(){
@@ -579,7 +624,7 @@ body.sd-nav-preview #resetTabPreview{display:block}
       +'<div class="section-head"><h2>iPhone tab position</h2></div><div class="card"><p class="info-line">Compare an SD Health Stack-style bottom bar, outside the clipped app frame. This is a layout test, not a confirmed iPhone fix. Use Reset tab position at the top to return, or reopen the app. Saved basketball data is unchanged.</p><button class="btn" data-action="preview-lower-tabs">Preview SD-style bottom bar</button></div>'
       +'<div class="section-head"><h2>Back up your data</h2></div><div class="card"><p class="info-line">Players, phone numbers, invitations, and statistics are stored only in this browser. GitHub hosts the app but does not collect this information. Use Export to keep a copy or move to another device.</p>'
       +'<div class="btnrow"><button class="btn" data-action="export">Export backup</button><label class="btn" for="importFile" style="display:inline-flex;align-items:center;margin:0;cursor:pointer">Import backup</label><input type="file" id="importFile" accept=".json,application/json" style="display:none"></div></div>'
-      +'<div class="section-head"><h2>How Barn Basketball works</h2></div><div class="card"><p class="info-line">Invites and reminders open directly in Messages, where you press Send yourself. Opening Messages records an invitation as Pending. If you cancel without sending, tap Not sent to release the slot. Replies are not read automatically. Pending invitations hold a spot until you record Yes, No, or Withdraw. The app checks the 12-hour follow-up window whenever you open it. Confirmed players automatically count as played after game start + 3 hours unless marked No-show. Corrections are allowed later.</p>'
+      +'<div class="section-head"><h2>How Barn Basketball works</h2></div><div class="card"><p class="info-line">Invites and reminders open directly in Messages, where you press Send yourself. Opening Messages records an invitation as Pending. If you cancel without sending, tap Not sent to release the slot. Replies are not read automatically. Pending invitations hold a spot until you record Yes, Maybe, No, or Withdraw. Maybe moves the player to Potential subs, frees their reserved spot, and never counts toward the confirmed lineup. Change it to Yes only once they commit. The app checks the 12-hour follow-up window whenever you open it. Confirmed players automatically count as played after game start + 3 hours unless marked No-show. Corrections are allowed later.</p>'
       +'<div class="btnrow"><button class="btn danger" data-action="clear-current-invitations">Clear current game invitations</button></div></div></section>';
   }
   function render(){
@@ -724,7 +769,7 @@ body.sd-nav-preview #resetTabPreview{display:block}
   function openInvite(pid,followup,kind){
     var p=player(pid);if(!p)return;
     var isReminder=kind==="reminder";
-    if(!followup && !isReminder && occupied(game())>=game().capacity){alert("Your roster is full when pending invitations are counted. Resolve one first.");return}
+    if(!followup && !isReminder && remaining(game())<=0){alert("Your roster is full when pending invitations are counted. Resolve one first.");return}
     if(isReminder&&(!fullRoster(game())||entry(game(),pid)?.status!=="yes")){alert("Reminders are only available for confirmed players once the roster is full.");return}
     var draft=readDraft();
     if(draft && (draft.pid!==pid||draft.gameId!==game().id||!!draft.followup!==!!followup||(draft.kind||"invite")!==(kind||"invite"))){
@@ -808,6 +853,7 @@ body.sd-nav-preview #resetTabPreview{display:block}
     document.getElementById("attendanceList").innerHTML=plist.length?plist.map(function(p){var e=entry(g,p.id);return '<label class="option"><input type="checkbox" data-attendee="'+esc(p.id)+'" '+(e.noShow===true?"checked":"")+'> '+esc(p.name)+' — did not play</label>'}).join(""):'<p class="tiny">No confirmed players yet. Confirm the roster before recording no-shows.</p>';
     document.getElementById("attendanceDialog").showModal();
   }
+  document.getElementById("statForm").addEventListener("submit",function(ev){ev.preventDefault();saveStat(false)});
   document.addEventListener("click",function(ev){
     var t=ev.target.closest("[data-tab],[data-action]");if(!t)return;
     if(t.dataset.tab){changeView(t.dataset.tab);return}
@@ -819,6 +865,9 @@ body.sd-nav-preview #resetTabPreview{display:block}
       if(!preview){nav.style.removeProperty("top");nav.style.removeProperty("bottom");frame.style.removeProperty("--preview-nav-height");document.body.classList.remove("native-bottom-gutter");}
       syncViewport();return;
     }
+    if(a==="edit-stat")openStat(p,t.dataset.stat);
+    if(a==="close-stat"){document.getElementById("statDialog").close();editingStat=null}
+    if(a==="reset-stat")saveStat(true);
     if(a==="go-settings")changeView("settings");
     if(a==="go-players")changeView("players");
     if(a==="show-roster"){var d=document.getElementById("fullRoster");if(d){d.open=true;d.scrollIntoView({behavior:"smooth",block:"start"})}}
@@ -879,10 +928,11 @@ body.sd-nav-preview #resetTabPreview{display:block}
     }
     if(a==="sent-invite")markSent();
     if(a==="yes")setResponse(pid,"yes");
+    if(a==="maybe")setResponse(pid,"maybe");
     if(a==="no")setResponse(pid,"no");
     if(a==="toggle-no-show" && p){var e=entry(g,pid);if(e&&e.status==="yes"){e.noShow=!e.noShow;e.attended=!e.noShow;save();render()}}
     if(a==="withdraw"){if(confirm("Withdraw "+p.name+"'s invitation? This releases the reserved spot, but does not notify them automatically."))setResponse(pid,"withdrawn")}
-    if(a==="change-response"){var chosen=prompt("Change "+p.name+"'s status to yes, no, withdrawn, or not invited:", "no");if(chosen){chosen=chosen.trim().toLowerCase();if(["yes","no","withdrawn"].includes(chosen))setResponse(pid,chosen);else if(chosen==="not invited")setResponse(pid,"not invited");else alert("No changes made.")}}
+    if(a==="change-response"){var chosen=prompt("Change "+p.name+"'s status to yes, maybe, no, withdrawn, or not invited:", "no");if(chosen){chosen=chosen.trim().toLowerCase();if(["yes","maybe","no","withdrawn"].includes(chosen))setResponse(pid,chosen);else if(chosen==="not invited")setResponse(pid,"not invited");else alert("No changes made.")}}
     if(a==="attendance")attendance();
     if(a==="save-attendance"){document.querySelectorAll("[data-attendee]").forEach(function(input){var e=entry(g,input.dataset.attendee);if(e){e.noShow=!!input.checked;e.attended=!e.noShow}});g.finished=true;save();document.getElementById("attendanceDialog").close();render()}
     if(a==="new-game"){if(!confirm("Start a new game? Current invitations and responses will stay in History."))return;writeDraft(null);writeBatch(null);writeLastInvite(null);var ng={id:id(),date:nextSaturday(g.date),time:state.settings.defaultTime||"10:00",capacity:state.settings.capacity||6,roster:{},finished:false,createdAt:Date.now()};state.players.forEach(function(pl){if(pl.regular && pl.active)ng.roster[pl.id]={status:"yes",regular:true,invitedAt:null,attended:false}});state.games.push(ng);state.activeGameId=ng.id;save();changeView("game")}

@@ -22,7 +22,7 @@ let confirms=0,prevented=0;
 const node=id=>nodes[id]||(nodes[id]={
  textContent:"",innerHTML:"",style:{setProperty(k,v){this[k]=v}},scrollTo(){this.scrollTop=0},getBoundingClientRect(){return {height:844}},classList:{toggle(){}},setAttribute(){},
  value:"",checked:false,disabled:false,focused:false,
- focus(){this.focused=true},remove(){},
+ focus(){this.focused=true},select(){},remove(){},
  showModal(){this.open=true},close(){this.open=false},
  addEventListener(type,cb){events["node:"+id+":"+type]=cb},
  querySelector(){return {prepend(){}}},prepend(){}
@@ -42,7 +42,7 @@ const ctx={document:doc,window:{getComputedStyle(){return {getPropertyValue(){re
  FileReader:class {readAsText(file){this.result=file.content;this.onload()}}};
 vm.runInNewContext(src,ctx,{filename:"barn-app.js"});
 const get=()=>JSON.parse(memory["barn-basketball-local-v1"]);
-function click(action,id=""){events.click({target:{closest(){return {dataset:{action,id}}}},preventDefault(){prevented++}})}
+function click(action,id=""){events.click({target:{closest(){return {dataset:{action,id,stat:click.stat}}}},preventDefault(){prevented++}})}
 function tab(v){events.click({target:{closest(){return {dataset:{tab:v}}}}})}
 function setPhone(pid,num){
  tab("players");click("edit",pid);
@@ -102,7 +102,13 @@ click("direct-invite","starter-3");
 click("not-sent","starter-3");
 assert.equal(get().games[0].roster["starter-3"].status,"not invited");
 assert.equal(confirms,0,"Correcting a canceled text should not prompt");
-click("direct-invite","starter-3");click("yes","starter-3");
+click("direct-invite","starter-3");
+click("maybe","starter-3");
+assert.equal(get().games[0].roster["starter-3"].status,"maybe");
+assert.ok(node("content").innerHTML.includes("Potential subs"));
+assert.ok(node("content").innerHTML.includes("3 / 6 Players Confirmed"));
+assert.ok(node("content").innerHTML.includes("3 open"));
+click("yes","starter-3");
 tab("game");
 assert.ok(node("content").innerHTML.includes('snapshot-name">John</span>'),"Newly confirmed player appears on dashboard");
 
@@ -173,9 +179,18 @@ const past=new Date(Date.now()-2*86400000);
 const pd=past.getFullYear()+"-"+String(past.getMonth()+1).padStart(2,"0")+"-"+String(past.getDate()).padStart(2,"0");
 setGame(pd);
 tab("stats");
-assert.ok(node("content").innerHTML.includes("John</td><td>1</td><td>0</td><td>0</td><td>1</td>"));
+assert.ok(node("content").innerHTML.includes('aria-label="Edit John Played: 1"'));
+click.stat="played";click("edit-stat","starter-3");delete click.stat;
+node("statValue").valueAsNumber=0;
+events["node:statForm:submit"]({preventDefault(){}});
+assert.ok(node("content").innerHTML.includes('aria-label="Edit John Played: 0, corrected"'));
+assert.equal(get().games[0].roster["starter-3"].status,"yes");
+click.stat="played";click("edit-stat","starter-3");delete click.stat;
+click("reset-stat");
+assert.ok(node("content").innerHTML.includes('aria-label="Edit John Played: 1"'));
 tab("game");click("toggle-no-show","starter-3");tab("stats");
-assert.ok(node("content").innerHTML.includes("John</td><td>1</td><td>0</td><td>1</td><td>0</td>"));
+assert.ok(node("content").innerHTML.includes('aria-label="Edit John No-show: 1"'));
+assert.ok(node("content").innerHTML.includes('aria-label="Edit John Played: 0"'));
 tab("game");click("toggle-no-show","starter-3");
 // Calendar alert creation remains available for a future date.
 const ahead=new Date(Date.now()+14*86400000);
@@ -301,3 +316,4 @@ click('new-game');assert.equal(get().games.length,2);assert.equal(get().games[0]
 assert.equal(get().games[1].capacity,8);assert.equal(get().games[1].substitutes||0,0,'New game defaults to no subs');
 assert.ok(node('content').innerHTML.includes('3 / 8 Players Confirmed'));
 console.log('PASS: optional subs for 3v3/4v4, reservations/decline/reset, lower-target guard, legacy/reload/backup/history and no-subs new game');
+
